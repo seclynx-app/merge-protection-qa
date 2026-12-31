@@ -1,0 +1,959 @@
+name: SecLynx v5 isolated synthetic review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'seclynx-app/merge-protection-qa' && github.event.pull_request.head.ref == 'qa/v5-inline-fixture-20261231' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.base.ref == 'qa/v5-review-base-20261231'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      review: ${{ steps.engine.outputs.report }}
+      suggestions: ${{ steps.engine.outputs.suggestions }}
+    steps:
+      - id: engine
+        name: Review immutable GitHub objects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd "$(mktemp -d)"
+          cat >package.json <<'END'
+          {"name": "seclynx-local", "private": true, "dependencies": {"@babel/parser": "7.29.21", "acorn": "8.19.2", "eslint-plugin-security": "4.2.1"}}
+          END
+          cat >package-lock.json <<'END'
+          {
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": {
+              "": {
+                "name": "seclynx-local",
+                "private": true,
+                "dependencies": {
+                  "@babel/parser": "7.29.21",
+                  "acorn": "8.19.2",
+                  "eslint-plugin-security": "4.2.1"
+                }
+              },
+              "node_modules/eslint-plugin-security": {
+                "version": "4.2.1",
+                "resolved": "https://registry.npmjs.org/eslint-plugin-security/-/eslint-plugin-security-4.2.1.tgz",
+                "integrity": "sha512-iF95SSqdSUVTvB7srNXoNeTQIqwfALTn9nmoqJyixSIKqEydlW01Cqb7xNveqE4Zd6YWBoQICQ4FH9NkR1byDg==",
+                "dependencies": {
+                  "safe-regex": "^2.1.1"
+                }
+              },
+              "node_modules/safe-regex": {
+                "version": "2.1.1",
+                "resolved": "https://registry.npmjs.org/safe-regex/-/safe-regex-2.1.1.tgz",
+                "integrity": "sha512-rx+x8AMzKb5Q5lQ95Zoi6ZbJqwCLkqi3XuJXp5P3rT8OEc6sZCJG5AE5dU3lsgRr/F4Bs31jSlVN+j5KrsGu9A==",
+                "dependencies": {
+                  "regexp-tree": "~0.1.1"
+                }
+              },
+              "node_modules/regexp-tree": {
+                "version": "0.1.27",
+                "resolved": "https://registry.npmjs.org/regexp-tree/-/regexp-tree-0.1.27.tgz",
+                "integrity": "sha512-iETxpjK6YoRWJG5o6hXLwvjYAoW+FEZn9os0PD/b6AP6xQwsa/Y7lCVgIixBbUPMfhu+i2LtdeAqVTgGlQarfA=="
+              },
+              "node_modules/acorn": {
+                "version": "8.19.2",
+                "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.19.2.tgz",
+                "integrity": "sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA=="
+              },
+              "node_modules/@babel/parser": {
+                "version": "7.29.21",
+                "resolved": "https://registry.npmjs.org/@babel/parser/-/parser-7.29.21.tgz",
+                "integrity": "sha512-PBD4t1z/yythmTKxpfqMBzoILri96GfWiGk/oB9N6D9dRdX+8MRgv7SWuS2JKGMgqzPv8OmCRjQndxa0y9km7Q==",
+                "dependencies": {
+                  "@babel/types": "^7.29.20"
+                }
+              },
+              "node_modules/@babel/types": {
+                "version": "7.29.20",
+                "resolved": "https://registry.npmjs.org/@babel/types/-/types-7.29.20.tgz",
+                "integrity": "sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==",
+                "dependencies": {
+                  "@babel/helper-string-parser": "^7.29.20",
+                  "@babel/helper-validator-identifier": "^7.29.20"
+                }
+              },
+              "node_modules/@babel/helper-validator-identifier": {
+                "version": "7.29.20",
+                "resolved": "https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-7.29.20.tgz",
+                "integrity": "sha512-k1kpe/n+l8pQW3pgxjRZQbnesfk1DSQpVV7pQ98VEe0EtK4LD79cFg576z6epzA/5WsKv5Gm866TD2tkH2+kvA=="
+              },
+              "node_modules/@babel/helper-string-parser": {
+                "version": "7.29.20",
+                "resolved": "https://registry.npmjs.org/@babel/helper-string-parser/-/helper-string-parser-7.29.20.tgz",
+                "integrity": "sha512-sPRQqeKNPZPktD7DhGmytVyH0Ay2SSAMww5db18ElaHSYjeQAJU6sDteBQSNRK9lJyOMPReVD5AzsFDAE2vhew=="
+              }
+            }
+          }
+          END
+          npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error
+          node --input-type=module <<'NODE'
+          import {readFileSync,appendFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          // Read only immutable Git objects referenced by the authenticated PR file list.
+          // Run five fixed upstream ESTree visitors. No repository config or code execution.
+          import {parse} from 'acorn'
+          import {parse as typed} from '@babel/parser'
+          import buffer from 'eslint-plugin-security/rules/detect-new-buffer.js'
+          import markup from 'eslint-plugin-security/rules/detect-disable-mustache-escape.js'
+          import random from 'eslint-plugin-security/rules/detect-pseudoRandomBytes.js'
+          import bounds from 'eslint-plugin-security/rules/detect-buffer-noassert.js'
+          import expression from 'eslint-plugin-security/rules/detect-eval-with-expression.js'
+          import {Buffer} from 'node:buffer'
+          const rules=[buffer,markup,random,bounds,expression]
+          const limit=8192
+          function requireValue(value){if(!value)throw Error('incomplete_js_review')}
+          export function reviewModule(text,commonjs=false,extension=''){
+           const ts=/^(?:[mc]?ts|tsx)$/.test(extension)
+           const jsx=['jsx','tsx'].includes(extension)
+           const max=extension?65536:limit
+           requireValue(typeof text==='string'&&text.length<=max)
+           const tree=ts||jsx?typed(text,{sourceType:commonjs?'unambiguous':'module',errorRecovery:false,attachComment:false,
+           plugins:['estree',...(ts?['typescript']:[]),...(jsx?['jsx']:[])]}).program:parse(text,{ecmaVersion:'latest',sourceType:commonjs?'commonjs':'module'})
+           let reports=0,count=0
+           const listeners=rules.map(rule=>rule.create({report(){reports++}}))
+           function visit(node,parent,depth){
+           if(!node||typeof node.type!=='string')return
+           requireValue(++count<=(extension?16000:2500)&&depth<=96)
+           Object.defineProperty(node,'parent',{value:parent})
+           for(const visitor of listeners)if(Object.hasOwn(visitor,node.type))visitor[node.type](node)
+           for(const child of Object.values(node)){
+           if(Array.isArray(child)){for(const item of child)visit(item,node,depth+1)}
+           else if(child&&typeof child==='object')visit(child,node,depth+1)
+           }
+           }
+           visit(tree,null,0)
+           return reports
+          }
+          async function getBlob(repo,sha,token,max=16384){
+           const r=await fetch('https://api.github.com/repos/'+repo+'/git/blobs/'+sha,{headers:{
+           'User-Agent':'Rookzo-Security',accept:'application/vnd.github+json',authorization:'Bearer '+token},redirect:'manual',signal:AbortSignal.timeout(4000)})
+           if(!r.ok||!r.body||Number(r.headers.get('content-length'))>max){await r.body?.cancel();throw Error('blob_unavailable')}
+           const reader=r.body.getReader(),parts=[]
+           let size=0
+           try{
+           for(;;){
+           const {done,value}=await reader.read()
+           if(done)break
+           requireValue((size+=value.byteLength)<=max)
+           parts.push(value)
+           }
+           }finally{await reader.cancel()}
+           return JSON.parse(Buffer.concat(parts).toString('utf8'))
+          }
+          async function decode(obj,sha,remaining,max=limit){
+           requireValue(obj?.encoding==='base64'&&obj.sha===sha&&Number.isInteger(obj.size)&&obj.size>=0&&obj.size<=Math.min(remaining,max)&&typeof obj.content==='string'&&obj.content.length<=max*2)
+           const bytes=Buffer.from(obj.content,'base64')
+           requireValue(bytes.length===obj.size&&bytes.toString('base64')===obj.content.replace(/\s/g,''))
+           const blob=Buffer.concat([Buffer.from('blob '+bytes.length+'\0'),bytes])
+           // Compare the Git object ID, never a credential or signature.
+           requireValue(Buffer.from(await crypto.subtle.digest('SHA-1',blob)).toString('hex')===sha)
+           return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+          }
+          export async function javascriptReview(files,p,token,active){
+           const targets=files.filter(f=>/\.[mc]?js$/i.test(f.filename)&&f.status!=='removed')
+           if(!targets.length)return null
+           let remaining=16384,checked=0,flagged=0
+           if(targets.length<=3)for(const f of targets){
+           try{
+           requireValue(['added','modified','renamed','copied'].includes(f.status)&&typeof f.sha==='string'&&/^[a-f0-9]{40}$/.test(f.sha))
+           requireValue(remaining>0&&await active())
+           const data=await getBlob(p.repo,f.sha,token)
+           const text=await decode(data,f.sha,remaining)
+           remaining-=data.size
+           if(reviewModule(text,/\.cjs$/i.test(f.filename)))flagged++
+           checked++
+           }catch{break}
+           }
+           return {total:targets.length,checked,flagged}
+          }
+          // Extended consent is separate. Never persist filenames, patches or ASTs.
+          // Batches bind to the complete ordered file list and current consent generation.
+          export async function sourceBatch(files,p,token,active,previous,fetchBlob=getBlob){
+           const targets=files.filter(f=>/\.(?:[mc]?[jt]s|[jt]sx)$/i.test(f.filename)&&f.status!=='removed')
+           if(!targets.length)return null
+           requireValue(targets.length<=300&&p.generation&&new Set(targets.map(f=>f.filename)).size===targets.length)
+           const signature=JSON.stringify(['v2',p.generation,targets.map(f=>[f.sha,f.filename,f.status])])
+           const binding=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(signature))).toString('hex')
+           const state={binding,checked:0,progress:0,total:targets.length,flagged:0,extended:true}
+           if(previous?.binding===binding&&previous.total===targets.length&&previous.progress<=targets.length&&previous.checked<=previous.progress&&previous.flagged<=previous.checked){
+           for(const key of ['checked','progress','flagged']){requireValue(Number.isSafeInteger(previous[key])&&previous[key]>=0);state[key]=previous[key]}
+           }
+           let bytes=0
+           const until=Math.min(state.total,state.progress+12)
+           while(state.progress<until&&bytes<131072){
+           const file=targets[state.progress]
+           requireValue(await active())
+           try{
+           requireValue(['added','modified','renamed','copied'].includes(file.status)&&typeof file.sha==='string'&&/^[a-f0-9]{40}$/.test(file.sha))
+           const data=await fetchBlob(p.repo,file.sha,token,100000)
+           const source=await decode(data,file.sha,65536,65536)
+           bytes+=data.size
+           const ext=file.filename.split('.').pop().toLowerCase()
+           reviewV2.add(file.filename,source,ext,file)
+           crossV3.add(file.filename,source,ext)
+           walkthroughV4.add(file.filename,source,ext,file)
+           if(suggestionsV5.length<10)suggestionsV5.push(...prepareReviewSuggestions(file.filename,source,ext,file).slice(0,10-suggestionsV5.length))
+           // Derive added lines locally; incomplete patches never get annotations.
+           const linesV3=changedLines(file)
+           if(linesV3!==null&&patchesV3.size<300&&annotationLinesV3+linesV3.size<=50000){patchesV3.set(file.filename,linesV3);annotationLinesV3+=linesV3.size}
+           if(reviewModule(source,['cjs','cts'].includes(ext),ext))state.flagged++
+           state.checked++
+           }catch{/* Unreadable inputs remain in the denominator and require review. */}
+           state.progress++
+           }
+           state.more=state.progress<state.total
+           return state
+          }
+          export function applyJavascriptReview(decision,result){
+           if(!result)return decision
+           const {checked,total,flagged}=result
+           const review=checked!==total||flagged>0
+           const summary=(result.extended?'JS/TS syntax review · ':'Built-in JavaScript · ')+checked+'/'+total+' files checked · '+rules.length+' rules · '+flagged+' files flagged.'+(result.more?' Analysis queued for remaining files.':checked!==total?' Incomplete coverage. Review the remaining files.':'')+' '+decision.summary
+           return review?{...decision,summary,verdict:decision.verdict==='failure'?'failure':'action_required',intent:null,waiting:false}:{...decision,summary}
+          }
+          // Rules operate on provider metadata. Never treat PR text, paths, patches or
+          // packaged agent instructions as commands. Only fixed prose goes into checks.
+          const sensitive=[
+           ['checkout, pricing or order integrity',/(^|[._/-])(checkout|cart|payment[s]?|billing|refund[s]?|discount[s]?|coupon[s]?|orders?|prices?|pricing|stripe|polar|subscriptions?|payouts?)([._/-]|$)/i],
+           ['inbound event verification',/(^|[._/-])(webhooks?|callbacks?|inbound)([._/-]|$)/i],
+           ['identity or tenant separation',/(^|[._/-])(tenant[s]?|memberships?|invite[s]?|admin|token[s]?|signin|login|password|acl|apikey|secrets?|service[-_]role|jwt)([._/-]|$)/i],
+           ['privacy or file access',/(^|[._/-])(upload[s]?|download[s]?|storage|buckets?|exports?|retention|privacy|deletion|consent|personal[-_]data|s3)([._/-]|$)/i],
+           ['automation',/(^|\/)(\.github|\.circleci|\.gitlab|\.buildkite)\/|(^|\/)(jenkinsfile|\.gitlab-ci\.yml)$/i],
+           ['agent instructions',/(^|\/)(agents\.md|claude\.md|skill\.md|\.cursor|\.claude|\.agents|skills|mcp\.json)(\/|$)/i],
+           ['authorization',/(^|\/)(auth|oauth|authorization|permissions|access|roles|middleware|session|rbac)([._/-]|$)/i],
+           ['database permissions',/(^|\/)(supabase|migrations|policies)(\/|$)|\.sql$/i],
+           ['deployment settings',/(^|\/)(dockerfile|wrangler|vercel|netlify|terraform|cloudformation|\.env)([./-]|$)|\.tf$/i]
+          ]
+          const dep=/(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.ya?ml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|Pipfile(\.lock)?|poetry\.lock|uv\.lock|go\.(mod|sum)|cargo\.(toml|lock)|gemfile(\.lock)?|pom\.xml|build\.gradle(\.kts)?|composer\.(json|lock)|.*\.csproj|packages\.lock\.json)$/i
+          export const manifest=files=>files.some(f=>[f.filename,f.previous_filename].some(x=>x&&dep.test(x)))
+          export function inspect(files,total,diff,maxFiles=100){
+           const review=new Set(),blocked=new Set()
+           if(!Number.isSafeInteger(total)||total<=0||total>Math.min(300,maxFiles)||!Array.isArray(files)||files.length!==total||new Set(files.map(f=>f?.filename)).size!==total)
+           return {verdict:'action_required',summary:'The file list was unavailable or incomplete. Review the full change manually.'}
+           for(const f of files){
+           if(!f?.filename||typeof f.filename!=='string'||(f.status==='renamed'&&!f.previous_filename))review.add('missing file metadata')
+           for(const path of [f?.filename,f?.previous_filename])if(path){
+           for(const [label,re] of sensitive)if(re.test(path)||re.test(path.replace(/([a-z])([A-Z])/g,'$1-$2')))review.add(label)
+           }
+           }
+           if(manifest(files)){
+           if(!Array.isArray(diff)||!diff.length||diff.length>=100)review.add('incomplete dependency evidence')
+           else for(const row of diff){
+           if(!['added','removed'].includes(row?.change_type)||!Array.isArray(row.vulnerabilities)){review.add('incomplete dependency evidence');continue}
+           if(row.change_type==='added')for(const issue of row.vulnerabilities){
+           if(['critical','high'].includes(String(issue?.severity).toLowerCase()))blocked.add('new high or critical dependency advisory')
+           else review.add('dependency advisory')
+           }
+           }
+           }
+           const reasons=[...blocked,...review]
+           return {verdict:blocked.size?'failure':review.size?'action_required':'success',summary:reasons.length?'Review required for '+reasons.join(', ')+'.':total+' changed file(s) checked. No listed path rule or reviewed dependency advisory required escalation.'}
+          }
+          export const scopeNote='Reviews selected code and infrastructure changes, linked CI and GitHub dependency evidence. When only linked CI is pending, a matching completion can trigger another review within 24 hours. No code execution or general source audit.'
+          const classes=[
+           ['tenant',/\b(?:tenantId|tenant_id|organizationId|organization_id|currentTenant|team_id|currentOrganization|organizationScope|current_workspace|workspaceId|workspace_id|tenantScope|tenant_scope)\b/i],
+           ['access',/\b(?:authorize|isAuthorized|requireAuth|verifySession|requireRole|hasPermission|checkPermission|canActivate|permission_classes|login_required|IsAuthenticated|Depends(?=\s*\()|useGuards|authMiddleware|withAuth|security_invoker|permission_required|PreAuthorize|PostAuthorize|RolesAllowed|AuthorizeAttribute|checkAccess|requiresPermission|requirePermission|hasAuthority|canAccess|enforcePolicy|authorizeResource)\b|\b(?:row level security|create policy|alter policy|drop policy|grant|revoke)\b/i],
+           ['credentials',/\b(?:verifyIdToken|validateSession|requireSession|verifyToken|jwtVerify|verifySignature|signInWithOAuth|requireMfa|twoFactorEnabled)\b/i],
+           ['payment',/\b(?:createPaymentIntent|capturePayment|refundPayment|calculateTotal|unit_amount|amount_total|createCheckoutSession|payment_intent)\b/i],
+           ['webhook',/\b(?:constructEvent|verifyWebhook|validateWebhook|webhookSecret|webhook_id|idempotencyKey|idempotency_key|stripeSignature|svixId)\b/i],
+           ['restore',/\b(?:restoreBackup|backupRetentionPeriod|pointInTimeRecovery|restoreDatabase)\b/i],
+           ['privacy',/\b(?:deleteAccount|exportUserData|dataRetention|retention_days|anonymizeUser)\b/i]
+          ]
+          const labels={secret_scan:'secret scan',patch:'repair regression',patch_build:'repair build',sast:'SAST',infra_review:'infrastructure policy',payment:'payment integrity',webhook:'event verification',restore:'backup recovery',tenant:'tenant isolation',access:'authorization',credentials:'identity verification',privacy:'data handling',code_review:'source checks'}
+          export function changedControls(files){
+           const found=new Set()
+           let count=0,size=0,partial=false
+           for(const f of files){
+           if(![f.filename,f.previous_filename].some(n=>n&&/\.(?:[mc]?[jt]sx?|py|go|rb|java|kt|php|sql|cs|rs|swift|scala|vue|svelte)$/i.test(n)))continue
+           count++
+           if(typeof f.patch!=='string'||!f.patch||f.patch.length>48000||(size+=f.patch.length)>160000){partial=true;continue}
+           let added=0,removed=0
+           for(const l of f.patch.split('\n')){
+           if(!['+','-'].includes(l[0]))continue
+           if(l[0]==='+')added++;else removed++
+           const line=l.slice(1).trim()
+           if(!line||/^(?:\/\/|-- )/.test(line))continue
+           if(/\.(py|rb)$/i.test(f.filename)&&line.startsWith('#'))continue
+           if(line.length>3000){partial=true;continue}
+           for(const [k,pattern] of classes)if(pattern.test(line))found.add(k)
+           }
+           if(added!==f.additions||removed!==f.deletions)partial=true
+           }
+           return {count,partial,kinds:[...found].sort()}
+          }
+          const infra=/(^|\/)(?:\.github\/workflows\/|\.circleci\/|\.gitlab-ci\.yml$|k8s\/|kubernetes\/|helm\/|terraform\/|dockerfile(?:\.|$)|(?:docker-)?compose[.\w-]*\.ya?ml$|(?:wrangler|netlify|vercel|serverless|cloudformation|pulumi)\.)|\.(?:tf|tfvars|tf\.json|bicep)$/i
+          export function reviewScope(files){
+           const changes=changedControls(files)
+           const infrastructure=files.some(f=>[f.filename,f.previous_filename].some(n=>typeof n==='string'&&infra.test(n)))
+           const selected=new Set(changes.kinds)
+           if(changes.count){selected.add('code_review');selected.add('sast')}
+           if(infrastructure)selected.add('infra_review')
+           return {changes,infrastructure,selected}
+          }
+          const {reviewSource}=(()=>{
+          const babel=typed
+          // SecLynx Review v2: deterministic, bounded, read-only JS/TS evidence.
+          // These are investigation candidates, not proof of exploitability.
+          // Never execute source, load repository configuration, or emit literal values.
+          
+          const MAX_BYTES=65536, MAX_NODES=16000, MAX_DEPTH=96, MAX_FINDINGS=100
+          const allowed=/^(?:[mc]?[jt]s|[jt]sx)$/
+          const ruleInfo=Object.freeze({
+           TLS_DISABLED:['high','CWE-295','TLS certificate verification is explicitly disabled','Restore certificate verification and configure the expected trusted CA.'],
+           JWT_EXPIRY_DISABLED:['high','CWE-613','JWT expiration verification is explicitly disabled','Require expiration verification and review token-validation settings.'],
+           JWT_NONE_ALGORITHM:['high','CWE-347','JWT verification configuration permits an unsigned algorithm','Restrict verification to the expected signed algorithms.'],
+           DYNAMIC_COMMAND:['high','CWE-78','A process-shell command is constructed dynamically','Use a fixed executable and separately validated arguments; avoid shell interpretation.'],
+           DYNAMIC_SQL:['medium','CWE-89','SQL text appears to be constructed dynamically','Use parameter binding and review the resulting database operation.'],
+           DYNAMIC_HTML:['medium','CWE-79','Nonliteral content is passed to an HTML-rendering sink','Prefer text rendering or verify trusted sanitization before inserting HTML.'],
+           DOM_DOCUMENT_WRITE:['medium','CWE-79','Nonliteral content is passed to document.write','Replace document.write with safe rendering; review the content boundary.'],
+           DYNAMIC_FUNCTION:['high','CWE-95','A function is constructed from nonliteral code','Replace runtime code construction with an explicit allowlist of operations.'],
+           SECRET_LITERAL:['high','CWE-798','A literal resembles a service credential','Verify whether it is authentic; remove it, rotate it if genuine, and use secret storage.'],
+           INSECURE_SESSION_COOKIE:['medium','CWE-614','A session-like cookie explicitly disables a protective flag','Verify required Secure and HttpOnly flags for the session cookie.'],
+           WILDCARD_MESSAGE:['medium','CWE-346','A nonliteral message has a wildcard destination origin','Restrict delivery to the expected origin and avoid exposing sensitive message data.'],
+           WEAK_HASH:['low','CWE-328','A legacy digest algorithm is used','Check whether this digest is relied on for security; use a modern algorithm where required.']
+          })
+          const REVIEW_RULE_COUNT=Object.keys(ruleInfo).length
+          const literal=n=>n?.type==='Literal'?n.value:undefined
+          const key=n=>n?.computed?literal(n.property):n?.property?.name
+          const prop=(n,name)=>n?.type==='ObjectExpression'?n.properties.find(x=>x.type==='Property'&&(!x.computed&&x.key?.type==='Identifier'?x.key.name:literal(x.key))===name)?.value:undefined
+          const dynamic=n=>!!n&&(n.type==='TemplateLiteral'?n.expressions.length>0:n.type==='BinaryExpression'&&n.operator==='+'?dynamic(n.left)||dynamic(n.right):n.type!=='Literal')
+          const chain=n=>n?.type==='Identifier'?n.name:n?.type==='MemberExpression'?((chain(n.object)||'')+'.'+(key(n)||'')):''
+          const importSource=n=>typeof literal(n)==='string'?literal(n).replace(/^node:/,''):''
+          const moduleNames=new Set(['https','tls','crypto','child_process','jsonwebtoken'])
+          const sqlPrefix=n=>n?.type==='TemplateLiteral'?n.quasis[0]?.value?.cooked:n?.type==='BinaryExpression'&&n.operator==='+'?sqlPrefix(n.left):literal(n)
+          const credential=s=>typeof s==='string'&&/^(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{40,255}|sk_live_[A-Za-z0-9]{16,255}|xox[baprs]-[A-Za-z0-9-]{20,255})$/.test(s)
+          const sessionCookie=s=>typeof s==='string'&&/^(?:__Host-|__Secure-)?(?:session(?:id|_id)?|(?:access|refresh|auth)[_-]?token|sid)$/i.test(s)
+          function parseSource(source,ext){
+           const types=/^(?:[mc]?ts|tsx)$/.test(ext),jsx=ext==='jsx'||ext==='tsx'
+           return types||jsx?babel(source,{sourceType:['cts','cjs'].includes(ext)?'unambiguous':'module',plugins:['estree',...(types?['typescript']:[]),...(jsx?['jsx']:[])],attachComment:false,errorRecovery:false}).program:parse(source,{ecmaVersion:'latest',sourceType:ext==='cjs'?'commonjs':'module',locations:true})
+          }
+          function reviewSource(source,extension='js'){
+           if(typeof source!=='string'||!allowed.test(extension)||new TextEncoder().encode(source).byteLength>MAX_BYTES)return {complete:false,reason:'unsupported_or_size',findings:[]}
+           let tree
+           try{tree=parseSource(source,extension)}catch{return {complete:false,reason:'parse_error',findings:[]}}
+           // Identify only imports from the specific libraries; ambiguous bindings are
+           // intentionally omitted. These are candidates even when imports are exact.
+           const imports=new Map()
+           for(const n of tree.body||[]){
+           if(n.type==='ImportDeclaration'&&moduleNames.has(importSource(n.source)))for(const s of n.specifiers||[]){
+           imports.set(s.local.name,{module:importSource(n.source),member:s.type==='ImportSpecifier'?(s.imported.name||literal(s.imported)):null})
+           }
+           }
+           const findings=[],seen=new Set(), shadowed=new Set()
+           let nodes=0,partial=false
+           const emit=(id,n)=>{
+           const line=n.loc?.start?.line,column=(n.loc?.start?.column??-1)+1
+           if(!Number.isSafeInteger(line)||line<1||!Number.isSafeInteger(column)||column<1){partial=true;return}
+           const mark=id+':'+line+':'+column
+           if(seen.has(mark))return
+           seen.add(mark)
+           if(findings.length>=MAX_FINDINGS){partial=true;return}
+           const [severity,cwe,title,recommendation]=ruleInfo[id]
+           findings.push({id,severity,cwe,line,column,title,recommendation,confidence:'candidate'})
+           }
+           const target=n=>{
+           if(n?.type==='Identifier'&&!shadowed.has(n.name))return imports.get(n.name)
+           if(n?.type==='MemberExpression'&&n.object?.type==='Identifier'&&!shadowed.has(n.object.name)){
+           const entry=imports.get(n.object.name)
+           if(entry&&!entry.member&&typeof key(n)==='string')return {module:entry.module,member:key(n)}
+           }
+           }
+           // Conservative per-file suppression of ambiguous imported bindings. Never
+           // treat a shadowed name as trusted. This may reduce recall, not raise claims.
+           const inspectBindings=n=>{
+           if(n.type==='VariableDeclarator'&&n.id?.type==='Identifier'&&imports.has(n.id.name))shadowed.add(n.id.name)
+           if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type)){
+           for(const param of n.params||[])if(param.type==='Identifier'&&imports.has(param.name))shadowed.add(param.name)
+           }
+           if(n.type==='CatchClause'&&n.param?.type==='Identifier'&&imports.has(n.param.name))shadowed.add(n.param.name)
+           }
+           const walk=(n,depth,visit)=>{
+           if(!n||typeof n.type!=='string')return
+           if(++nodes>MAX_NODES||depth>MAX_DEPTH){partial=true;return}
+           visit(n)
+           for(const [k,v] of Object.entries(n)){
+           if(['loc','start','end','extra','tokens','comments'].includes(k))continue
+           if(Array.isArray(v)){for(const item of v){if(nodes>MAX_NODES)break;walk(item,depth+1,visit)}}
+           else if(v&&typeof v==='object')walk(v,depth+1,visit)
+           }
+           }
+           walk(tree,0,inspectBindings)
+           if(partial)return {complete:false,reason:'complexity',findings:[]}
+           nodes=0
+           walk(tree,0,n=>{
+           if(n.type==='Literal'&&credential(n.value))emit('SECRET_LITERAL',n)
+           if(n.type==='AssignmentExpression'){
+           if(chain(n.left)==='process.env.NODE_TLS_REJECT_UNAUTHORIZED'&&literal(n.right)==='0')emit('TLS_DISABLED',n)
+           if(key(n.left)==='innerHTML'||key(n.left)==='outerHTML'){
+           if(n.left.type==='MemberExpression'&&dynamic(n.right))emit('DYNAMIC_HTML',n)
+           }
+           }
+           if(n.type==='JSXAttribute'&&n.name?.name==='dangerouslySetInnerHTML'){
+           const v=prop(n.value?.expression,'__html')
+           if(dynamic(v))emit('DYNAMIC_HTML',n)
+           }
+           if(!['CallExpression','NewExpression'].includes(n.type))return
+           const c=n.callee,a=n.arguments||[],t=target(c),member=key(c)
+           if(t&&['tls','https'].includes(t.module)&&['connect','request','get','Agent'].includes(t.member)&&a.some(x=>literal(prop(x,'rejectUnauthorized'))===false))emit('TLS_DISABLED',n)
+           if(t?.module==='jsonwebtoken'&&t.member==='verify'){
+           const options=a[2]
+           if(literal(prop(options,'ignoreExpiration'))===true)emit('JWT_EXPIRY_DISABLED',n)
+           const algorithms=prop(options,'algorithms')
+           if(algorithms?.type==='ArrayExpression'&&algorithms.elements.some(x=>literal(x)==='none'))emit('JWT_NONE_ALGORITHM',n)
+           }
+           if(t?.module==='child_process'&&['exec','execSync'].includes(t.member)&&dynamic(a[0]))emit('DYNAMIC_COMMAND',n)
+           if(['query','execute'].includes(member)&&dynamic(a[0])&&typeof sqlPrefix(a[0])==='string'&&/^\s*(?:select|insert|update|delete|with)\b/i.test(sqlPrefix(a[0])))emit('DYNAMIC_SQL',n)
+           if(chain(c)==='document.write'&&a.some(dynamic))emit('DOM_DOCUMENT_WRITE',n)
+           if(chain(c)==='Function'&&a.some(dynamic))emit('DYNAMIC_FUNCTION',n)
+           if(member==='cookie'&&sessionCookie(literal(a[0]))&&['secure','httpOnly'].some(flag=>literal(prop(a[2],flag))===false))emit('INSECURE_SESSION_COOKIE',n)
+           if(member==='postMessage'&&dynamic(a[0])&&literal(a[1])==='*')emit('WILDCARD_MESSAGE',n)
+           if(t?.module==='crypto'&&['createHash','createHmac'].includes(t.member)&&['md5','sha1'].includes(literal(a[0])))emit('WEAK_HASH',n)
+           })
+           findings.sort((a,b)=>a.line-b.line||a.column-b.column||a.id.localeCompare(b.id))
+           return {complete:!partial,reason:partial?'complexity_or_finding_limit':null,findings}
+          }
+          
+          return {reviewSource}
+          })()
+          const {createReviewCollector,renderReviewSummary,changedLines}=(()=>{
+          // Runs only in a customer-controlled isolated review process. No source
+          // content, file paths, or findings are sent to SecLynx's hosted service.
+          
+          // GitHub can truncate or omit PR patches. Require complete hunk counts and
+          // provider additions/deletions before describing a location as changed.
+          function changedLines(file){
+           const patch=file?.patch
+           if(typeof patch!=='string'||patch.length>65536||!Number.isSafeInteger(file.additions)||file.additions<0||!Number.isSafeInteger(file.deletions)||file.deletions<0)return null
+           const lines=patch.split('\n')
+           if(lines.at(-1)==='')lines.pop()
+           let oldLeft=0,newLeft=0,newLine=0,prevEnd=0,added=0,removed=0,haveHunk=false
+           const result=new Set()
+           for(const row of lines){
+            if(row.startsWith('@@')){
+             if(oldLeft||newLeft)return null
+             const match=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/.exec(row)
+             if(!match)return null
+             const nums=[Number(match[1]),Number(match[2]??1),Number(match[3]),Number(match[4]??1)]
+             if(nums.some(x=>!Number.isSafeInteger(x)||x<0||x>1000000)||nums[2]<prevEnd)return null
+             ;[,oldLeft,newLine,newLeft]=nums
+             prevEnd=newLine+newLeft
+             haveHunk=true
+            }else if(row==='\\ No newline at end of file'){
+             if(!haveHunk)return null
+            }else{
+             if(!haveHunk)return null
+             if(row.startsWith('+')){if(newLeft--<=0)return null;result.add(newLine++);added++}
+             else if(row.startsWith('-')){if(oldLeft--<=0)return null;removed++}
+             else if(row.startsWith(' ')){if(oldLeft--<=0||newLeft--<=0)return null;newLine++}
+             else return null
+            }
+           }
+           return haveHunk&&!oldLeft&&!newLeft&&added===file.additions&&removed===file.deletions?result:null
+          }
+          function createReviewCollector(){
+           let files=0,complete=0,partial=0,totalFindings=0,truncated=false
+           const retained=[]
+           return {
+            add(filename,source,ext,file){
+             files++
+             // Limit per-run output and work. Large/ineligible input remains visible
+             // as incomplete, never receives a clean review.
+             if(files>300){partial++;truncated=true;return}
+             const result=reviewSource(source,ext), touched=changedLines(file)
+             if(result.complete)complete++;else partial++
+             totalFindings+=result.findings.length
+             for(const f of result.findings){
+              if(retained.length>=100){truncated=true;break}
+              // Never render arbitrary control or Markdown characters from PR paths.
+              const path=typeof filename==='string'&&filename.length<=240&&/^[A-Za-z0-9_. /-]+$/.test(filename)?filename:'(path omitted)'
+              retained.push({path,...f,change:touched===null?'unknown':touched.has(f.line)?'changed_line':'outside_changed_lines'})
+             }
+            },
+            result(){return {files,complete,partial,totalFindings,truncated,findings:retained.slice()}},
+           }
+          }
+          function renderReviewSummary(result,expected){
+           const lines=['## SecLynx security findings (v2)','Deterministic review candidates, not confirmed vulnerabilities. A changed line does not prove the issue is newly introduced. No source snippets or credentials are included.',
+            'Files analyzed: '+result.complete+'/'+expected+'; partial: '+(expected-result.complete)+'; candidate findings: '+result.totalFindings+'.']
+           if(result.truncated)lines.push('The report is capped. Inspect remaining source separately.')
+           if(!result.findings.length)lines.push('No candidates from these rules. This does not certify safety or replace independent checks.')
+           for(const f of result.findings)lines.push('- **'+f.severity.toUpperCase()+'** '+f.cwe+' · '+f.title+' — '+f.path+':'+f.line+' ('+(f.change==='changed_line'?'changed line':f.change==='outside_changed_lines'?'outside added lines':'change coverage unknown')+'). '+f.recommendation)
+           return lines.join('\n')+'\n'
+          }
+          
+          return {createReviewCollector,renderReviewSummary,changedLines}
+          })()
+          const reviewV2=createReviewCollector()
+          const {createCrossFileReview,renderCrossFileSummary}=(()=>{
+          const babel=typed
+          // Bounded, deterministic one-hop evidence from ALREADY supplied repository files.
+          // No file-system lookup, repository execution, network, raw source persistence,
+          // secret literal output, or change to existing hosted verdict/receipt.
+          const EXT=/^(?:[mc]?[jt]s|[jt]sx)$/
+          const MAX_FILES=300, MAX_NODES=16000, MAX_DEPTH=96, MAX_BYTES=65536, MAX_RECORDS=5000, MAX_RESULTS=100
+          const SAFE_PATH=/^[A-Za-z0-9_. /-]{1,240}$/
+          const literal=n=>n?.type==='Literal'?n.value:undefined
+          const member=n=>n?.type==='MemberExpression'?(n.computed?literal(n.property):n.property?.name):undefined
+          const chain=n=>n?.type==='Identifier'?n.name:n?.type==='MetaProperty'?`${n.meta?.name}.${n.property?.name}`:n?.type==='MemberExpression'?`${chain(n.object)}.${member(n)}`:''
+          const objKey=n=>n?.type==='Property'?(n.computed?literal(n.key):n.key?.name??literal(n.key)):undefined
+          const validPath=p=>typeof p==='string'&&SAFE_PATH.test(p)&&!p.startsWith('/')&&p.split('/').every(x=>x&&x!=='.'&&x!=='..')
+          const ruleInfo=Object.freeze({
+           CROSS_TLS_DISABLED:['high','CWE-295','Imported options explicitly disable TLS certificate verification','Restore certificate verification in the shared options before using them.'],
+           CROSS_JWT_EXPIRY_DISABLED:['high','CWE-613','Imported JWT options disable expiration verification','Require expiration verification in the shared configuration.'],
+           CROSS_JWT_NONE_ALGORITHM:['high','CWE-347','Imported JWT options permit an unsigned algorithm','Restrict verification to expected signed algorithms in the shared configuration.'],
+           CROSS_SUPABASE_PUBLIC_SERVICE_ROLE:['high','CWE-200','Supabase client uses an imported public-prefixed service-role configuration','Keep service-role credentials server-side; use an appropriate public client key and enforce authorization.'],
+          })
+          const CROSS_RULE_COUNT=Object.keys(ruleInfo).length
+          function parseModule(source,ext){
+           const typed=/^(?:[mc]?ts|tsx)$/.test(ext),jsx=['jsx','tsx'].includes(ext)
+           return typed||jsx?babel(source,{sourceType:'module',plugins:['estree',...(typed?['typescript']:[]),...(jsx?['jsx']:[])],attachComment:false,errorRecovery:false}).program:parse(source,{ecmaVersion:'latest',sourceType:'module',locations:true})
+          }
+          function walk(tree,visit){let count=0;function rec(n,d){if(!n||typeof n.type!=='string')return;if(++count>MAX_NODES||d>MAX_DEPTH)throw Error('complexity');visit(n);for(const [k,v] of Object.entries(n)){if(['loc','start','end','extra','tokens','comments'].includes(k))continue;if(Array.isArray(v))for(const child of v)rec(child,d+1);else if(v&&typeof v==='object')rec(v,d+1)}}rec(tree,0)}
+          function bindings(n,set){if(!n)return;if(n.type==='Identifier')set.add(n.name);else if(n.type==='RestElement')bindings(n.argument,set);else if(n.type==='AssignmentPattern')bindings(n.left,set);else if(n.type==='ObjectPattern')for(const p of n.properties??[])bindings(p.type==='RestElement'?p.argument:p.value,set);else if(n.type==='ArrayPattern')for(const p of n.elements??[])bindings(p,set);else if(n.type==='TSParameterProperty')bindings(n.parameter,set)}
+          function safeObject(n){
+           // Refuse computed keys, duplicate keys, spread, accessors and unknown values.
+           if(n?.type!=='ObjectExpression')return null
+           const map=new Map()
+           for(const p of n.properties){const k=objKey(p);if(typeof k!=='string'||p.computed||p.kind!=='init'||p.method||p.shorthand||map.has(k))return null;const a=p.value;if(a?.type==='Literal')map.set(k,literal(a));else if(a?.type==='ArrayExpression'&&a.elements.every(e=>e?.type==='Literal'))map.set(k,a.elements.map(literal));else return null}
+           return map
+          }
+          function exportFacts(n){
+           // Only direct syntactic facts, never infer values of arbitrary calls.
+           const obj=safeObject(n),facts=[]
+           if(obj){if(obj.get('rejectUnauthorized')===false)facts.push('tls');if(obj.get('ignoreExpiration')===true)facts.push('expiry');if(Array.isArray(obj.get('algorithms'))&&obj.get('algorithms').includes('none'))facts.push('none')}
+           const path=chain(n)
+           if(/^(?:import\.meta\.env\.VITE_|process\.env\.NEXT_PUBLIC_)[A-Z0-9_]*SUPABASE[A-Z0-9_]*SERVICE_ROLE[A-Z0-9_]*$/.test(path))facts.push('publicRole')
+           return facts
+          }
+          function analyze(filename,source,ext){
+           if(!validPath(filename)||!EXT.test(ext)||typeof source!=='string'||new TextEncoder().encode(source).byteLength>MAX_BYTES)return null
+           let tree;try{tree=parseModule(source,ext)}catch{return null}
+           const imp=new Map(),sources=new Map(),declared=new Set(),calls=[]
+           try{
+           for(const n of tree.body){
+           if(n.type==='ImportDeclaration'){
+           const module=literal(n.source);if(typeof module!=='string'||n.importKind==='type')continue
+           for(const s of n.specifiers??[])if(s.importKind!=='type')imp.set(s.local.name,{module,member:s.type==='ImportSpecifier'?(s.imported.name??literal(s.imported)):s.type==='ImportNamespaceSpecifier'?'*':null})
+           }
+           if(n.type==='ExportNamedDeclaration'&&n.declaration?.type==='VariableDeclaration'&&n.declaration.kind==='const')for(const d of n.declaration.declarations){if(d.id?.type!=='Identifier')continue;const facts=exportFacts(d.init);const line=d.loc?.start?.line;if((facts.length||safeObject(d.init))&&Number.isSafeInteger(line)&&line>0)sources.set(d.id.name,{facts,line})}
+           }
+           walk(tree,n=>{if(n.type==='VariableDeclarator')bindings(n.id,declared);if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(n.type)){bindings(n.id,declared);for(const p of n.params??[])bindings(p,declared)}if(n.type==='ClassDeclaration'||n.type==='ClassExpression')bindings(n.id,declared);if(n.type==='CatchClause')bindings(n.param,declared)})
+           const bound=n=>n?.type==='Identifier'&&!declared.has(n.name)?imp.get(n.name):undefined
+           const target=n=>{const t=bound(n);if(t)return {...t,module:t.module.replace(/^node:/,'')};if(n?.type==='MemberExpression'){const x=bound(n.object),m=member(n);if(x&&(x.member==='*'||x.member===null)&&typeof m==='string')return {module:x.module.replace(/^node:/,''),member:m}}}
+           const add=(n,arg,kinds)=>{const a=bound(arg);if(!a?.module.startsWith('.')||!a.member||a.member==='*')return;const line=n.loc?.start?.line,column=(n.loc?.start?.column??-1)+1;if(!Number.isSafeInteger(line)||line<1||column<1)return;if(calls.length>=MAX_RECORDS)throw Error('records');calls.push({line,column,from:a.module,exportName:a.member,kinds})}
+           walk(tree,n=>{if(!['CallExpression','NewExpression'].includes(n.type))return;const t=target(n.callee),args=n.arguments??[];if(!t)return
+           if(['https','tls'].includes(t.module)&&['request','get','connect','Agent'].includes(t.member))for(const a of args)add(n,a,['tls'])
+           if(t.module==='jsonwebtoken'&&t.member==='verify')add(n,args[2],['expiry','none'])
+           if(t.module==='@supabase/supabase-js'&&t.member==='createClient')add(n,args[1],['publicRole'])
+           })
+           }catch{return null}
+           return {sources,calls}
+          }
+          function resolve(from,spec,paths){
+           if(!/^\.\.?\//.test(spec)||spec.length>240||!/^[A-Za-z0-9_. /-]+$/.test(spec))return null
+           const parts=from.split('/').slice(0,-1);for(const p of spec.split('/')){if(p==='.')continue;if(p==='..'){if(!parts.length)return null;parts.pop()}else if(!p)return null;else parts.push(p)}
+           const base=parts.join('/');if(!validPath(base))return null
+           const candidates=EXT.test(base.split('.').at(-1))?[base]:[base,...['js','jsx','ts','tsx','mjs','mts','cjs','cts'].map(e=>base+'.'+e)]
+           const matches=candidates.filter(x=>paths.has(x));return matches.length===1?matches[0]:null
+          }
+          const ids={tls:'CROSS_TLS_DISABLED',expiry:'CROSS_JWT_EXPIRY_DISABLED',none:'CROSS_JWT_NONE_ALGORITHM',publicRole:'CROSS_SUPABASE_PUBLIC_SERVICE_ROLE'}
+          function createCrossFileReview(){
+           const index=new Map(),duplicates=new Set();let files=0,partial=0,recordCount=0,capped=false
+           return {add(filename,source,ext){files++;if(index.has(filename)||duplicates.has(filename)){if(index.delete(filename))partial++;duplicates.add(filename);partial++;capped=true;return}if(files>MAX_FILES){partial++;capped=true;return}const data=analyze(filename,source,ext);if(!data){partial++;return}recordCount+=data.calls.length+data.sources.size;if(recordCount>MAX_RECORDS){partial++;capped=true;return}index.set(filename,data)},result(){const findings=[];let unresolved=0,considered=0,truncated=capped;const seen=new Set()
+           for(const [path,data] of Array.from(index).sort(([a],[b])=>a.localeCompare(b))){for(const call of data.calls){considered++;const origin=resolve(path,call.from,index),src=origin&&index.get(origin)?.sources.get(call.exportName);if(!origin||!src){unresolved++;continue}for(const kind of call.kinds){if(!src.facts.includes(kind))continue;const id=ids[kind],key=[id,path,call.line,call.column,origin,src.line].join(':');if(seen.has(key))continue;seen.add(key);if(findings.length>=MAX_RESULTS){truncated=true;continue}const [severity,cwe,title,recommendation]=ruleInfo[id];findings.push({id,severity,cwe,title,recommendation,path,line:call.line,column:call.column,contextPath:origin,contextLine:src.line,confidence:'candidate'})}}}
+           return {files,analyzed:index.size,partial,considered,unresolved,truncated,findings}
+           }}
+          }
+          function renderCrossFileSummary(r){const lines=['## SecLynx cross-file candidates (bounded)','One-hop static import evidence from the already analyzed changed files only. No repository-wide scan, runtime reachability, or proof of exploitability.','Files analyzed: '+r.analyzed+'/'+r.files+'; import uses considered: '+r.considered+'; unresolved or unsupported imports: '+r.unresolved+'.']
+           if(r.truncated||r.partial)lines.push('Incomplete or capped coverage; review omitted inputs separately.')
+           if(!r.findings.length)lines.push('No candidates from these four rules; this is not a safety certification.')
+           for(const f of r.findings)lines.push(`- **${f.severity.toUpperCase()}** ${f.cwe} · ${f.title} — ${f.path}:${f.line}; configuration candidate at ${f.contextPath}:${f.contextLine}. ${f.recommendation}`)
+           return lines.join('\n')+'\n'
+          }
+          
+          return {createCrossFileReview,renderCrossFileSummary}
+          })()
+          const {renderReviewAnnotations}=(()=>{
+          // GitHub workflow annotations only. No pull-request API, network or writes to
+          // source. Keep these advisory and limit to verified added lines and safe paths.
+          const safe=/^[A-Za-z0-9_. /-]{1,240}$/
+          const validPath=p=>typeof p==='string'&&safe.test(p)&&!p.startsWith('/')&&p.split('/').every(x=>x&&x!=='.'&&x!=='..')
+          const known=new Set(['TLS_DISABLED','JWT_EXPIRY_DISABLED','JWT_NONE_ALGORITHM','DYNAMIC_COMMAND','DYNAMIC_SQL','DYNAMIC_HTML','DOM_DOCUMENT_WRITE','DYNAMIC_FUNCTION','SECRET_LITERAL','INSECURE_SESSION_COOKIE','WILDCARD_MESSAGE','WEAK_HASH','CROSS_TLS_DISABLED','CROSS_JWT_EXPIRY_DISABLED','CROSS_JWT_NONE_ALGORITHM','CROSS_SUPABASE_PUBLIC_SERVICE_ROLE'])
+          // Do not interpolate any provider-controlled message, code, snippet or title.
+          function renderReviewAnnotations(v2,cross,patches){
+           const out=[],seen=new Set()
+           for(const f of [...cross.findings,...v2.findings]){
+            if(out.length>=10)break
+            if(!known.has(f.id)||!validPath(f.path)||!Number.isSafeInteger(f.line)||f.line<1||f.line>1000000)continue
+            const confirmed=patches.get(f.path)?.has(f.line)
+            if(!confirmed)continue
+            const key=f.id+':'+f.path+':'+f.line;if(seen.has(key))continue;seen.add(key)
+            out.push(`::warning file=${f.path},line=${f.line},title=SecLynx ${f.id}::Security review candidate. Inspect the SecLynx job summary for evidence and remediation. Not a confirmed vulnerability.`)
+           }
+           return out.join('\n')+(out.length?'\n':'')
+          }
+          
+          return {renderReviewAnnotations}
+          })()
+          const crossV3=createCrossFileReview(),patchesV3=new Map()
+          const {createReviewWalkthrough,renderReviewWalkthrough}=(()=>{
+          const babel=typed
+          // Local-only review overview of immutable changed files. No network, execution,
+          // source literals, provider writes or hosted receipt expansion.
+          const EXT=/^(?:[mc]?[jt]s|[jt]sx)$/
+          const PATH=/^[A-Za-z0-9_. /-]{1,240}$/
+          const validPath=p=>typeof p==='string'&&PATH.test(p)&&!p.startsWith('/')&&p.split('/').every(x=>x&&x!=='.'&&x!=='..')
+          const MAX_FILES=300,MAX_BYTES=8388608,MAX_IMPORTS=4000,MAX_EDGES=2000,MAX_REPORT=40
+          const layers=['Data & access','Backend & API','Frontend','Tests','Build & configuration','Other']
+          function layer(path){
+           if(/(?:^|\/)(?:tests?|__tests__|specs?|fixtures|qa)(?:\/|$)|\.(?:test|spec)\./i.test(path))return 3
+           if(/(?:^|\/)(?:migrations?|db|database|auth|access|permissions?|security|models?|schema|policy)(?:[\/._-]|$)/i.test(path))return 0
+           if(/(?:^|\/)(?:api|routes?|server|backend|functions?|services?|workers?|rpc|controllers?)(?:[\/._-]|$)/i.test(path))return 1
+           if(/(?:^|\/)(?:ui|frontend|components?|pages?|views?|screens?|app)(?:[\/._-]|$)|\.(?:tsx|jsx)$/i.test(path))return 2
+           if(/(?:^|\/)(?:scripts?|config|\.github|build)(?:[\/._-]|$)|\.config\./i.test(path))return 4
+           return 5
+          }
+          function imports(source,ext){
+           try{
+            const typed=/^(?:[mc]?ts|tsx)$/.test(ext),jsx=['jsx','tsx'].includes(ext)
+            const tree=typed||jsx?babel(source,{sourceType:'unambiguous',plugins:['estree',...(typed?['typescript']:[]),...(jsx?['jsx']:[])],attachComment:false,errorRecovery:false}).program:parse(source,{ecmaVersion:'latest',sourceType:ext==='cjs'?'commonjs':'module'})
+            const refs=new Set()
+            for(const n of tree.body||[]){
+             if(!['ImportDeclaration','ExportNamedDeclaration','ExportAllDeclaration'].includes(n.type)||n.importKind==='type'||n.exportKind==='type')continue
+             const spec=n.source?.value
+             if(typeof spec==='string'&&spec.startsWith('.')){if(!PATH.test(spec)||refs.size>=MAX_IMPORTS)return null;refs.add(spec)}
+            }
+            return [...refs]
+           }catch{return null}
+          }
+          function resolveLocal(path,spec,paths){
+           if(!/^\.\.?\//.test(spec))return null
+           const parts=path.split('/').slice(0,-1)
+           for(const p of spec.split('/')){if(p==='.')continue;if(p==='..'){if(!parts.length)return null;parts.pop()}else if(!p)return null;else parts.push(p)}
+           const base=parts.join('/');if(!validPath(base))return null
+           const extensions=['js','jsx','ts','tsx','mjs','mts','cjs','cts']
+           const candidates=EXT.test(base.split('.').at(-1))?[base]:[base,...extensions.map(e=>base+'.'+e),...extensions.map(e=>base+'/index.'+e)]
+           const matches=candidates.filter(x=>paths.has(x));return matches.length===1?matches[0]:null
+          }
+          function safeCount(n){return Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:null}
+          function createReviewWalkthrough(){
+           const index=new Map(),duplicates=new Set();let seen=0,partial=0,bytes=0,refs=0,capped=false
+           return {
+            add(path,source,ext,file){
+             seen++
+             if(!validPath(path)||!EXT.test(ext)||typeof source!=='string'||source.length>65536||seen>MAX_FILES){partial++;capped||=seen>MAX_FILES;return}
+             if(index.has(path)||duplicates.has(path)){if(index.delete(path))partial++;duplicates.add(path);partial++;return}
+             const size=new TextEncoder().encode(source).byteLength
+             if(size>65536||bytes+size>MAX_BYTES){partial++;capped=true;return}bytes+=size
+             const resolved=imports(source,ext)
+             if(!resolved||refs+resolved.length>MAX_IMPORTS){partial++;capped=true;return}refs+=resolved.length
+             index.set(path,{path,layer:layer(path),refs:resolved,additions:safeCount(file?.additions),deletions:safeCount(file?.deletions)})
+            },
+            result(v2,cross,verifiedLines){
+             const paths=new Set(index.keys()),reverse=new Map(),edges=[];let unresolved=0,truncated=capped
+             for(const [path,record] of [...index].sort(([a],[b])=>a.localeCompare(b))){
+              for(const spec of record.refs){const target=resolveLocal(path,spec,paths);if(!target||target===path){unresolved++;continue}
+               if(edges.length>=MAX_EDGES){truncated=true;continue}edges.push({from:path,to:target});if(!reverse.has(target))reverse.set(target,new Set());reverse.get(target).add(path)
+              }
+             }
+             const scores=new Map(),known=new Set(['high','medium','low'])
+             for(const f of [...(v2?.findings||[]),...(cross?.findings||[])]){
+              if(!paths.has(f?.path)||!known.has(f.severity)||!Number.isSafeInteger(f.line)||f.line<1)continue
+              const x=scores.get(f.path)||{high:0,medium:0,low:0,changedHigh:0}
+              x[f.severity]++;if(f.severity==='high'&&verifiedLines?.get(f.path)?.has(f.line))x.changedHigh++;scores.set(f.path,x)
+             }
+             const rows=[]
+             for(const [path,record] of index){
+              const affected=new Set(),queue=[...(reverse.get(path)||[])]
+              for(let i=0;i<queue.length;i++){const next=queue[i];if(next===path||affected.has(next))continue;affected.add(next);for(const child of reverse.get(next)||[])if(!affected.has(child)&&child!==path)queue.push(child)}
+              const risk=scores.get(path)||{high:0,medium:0,low:0,changedHigh:0}
+              const priority=risk.changedHigh?'P0':risk.high||record.layer===0||affected.size>=3?'P1':'P2'
+              rows.push({path,layer:record.layer,additions:record.additions,deletions:record.deletions,direct:reverse.get(path)?.size||0,reachable:affected.size,priority,...risk})
+             }
+             rows.sort((a,b)=>a.priority.localeCompare(b.priority)||b.high-a.high||b.reachable-a.reachable||a.layer-b.layer||a.path.localeCompare(b.path))
+             return {seen,analyzed:index.size,partial,unresolved,truncated:truncated||rows.length>MAX_REPORT,edges:edges.slice(0,MAX_REPORT),edgeCount:edges.length,rows:rows.slice(0,MAX_REPORT),omittedRows:Math.max(0,rows.length-MAX_REPORT)}
+            }
+           }
+          }
+          function renderReviewWalkthrough(r,expected){
+           const n=Number.isSafeInteger(expected)&&expected>=0?expected:r.seen
+           const lines=['## SecLynx PR walkthrough (local, advisory)','Grouped by likely change layer; prioritizes verified changed-line high-severity candidates, sensitive paths and observed import relationships. Priority is a review hint, not a merge verdict.','Changed JS/TS files indexed: '+r.analyzed+'/'+n+'; unavailable/partial: '+Math.max(r.partial,n-r.analyzed,0)+'; unresolved local imports: '+r.unresolved+'.','Import relationships are static and limited to supplied changed files; no claim of repository-wide or runtime blast radius.']
+           if(r.truncated||r.partial||r.analyzed!==n)lines.push('Coverage is incomplete or capped; inspect omitted changes and dependencies separately.')
+           if(r.rows.length){lines.push('### Review first');for(const x of r.rows.slice(0,8))lines.push('- '+x.priority+' · `'+x.path+'` — '+x.high+' high candidates, '+x.changedHigh+' on verified added lines; '+x.reachable+' observed dependent changed files.')}
+           for(let i=0;i<layers.length;i++){
+            const group=r.rows.filter(x=>x.layer===i);if(!group.length)continue;lines.push('### '+layers[i])
+            for(const x of group)lines.push('- `'+x.path+'` · '+(x.additions===null||x.deletions===null?'diff size unavailable':'+'+x.additions+' / -'+x.deletions)+' · '+x.priority+' · '+x.high+'/'+x.medium+'/'+x.low+' high/medium/low candidates')
+           }
+           if(r.edgeCount){lines.push('### Observed import flow (importer → dependency)');for(const e of r.edges)lines.push('- `'+e.from+'` → `'+e.to+'`');if(r.edgeCount>r.edges.length)lines.push('Additional relationships omitted: '+(r.edgeCount-r.edges.length)+'.')}
+           else lines.push('No resolved local import edges in the supplied files; this is not proof of isolation.')
+           if(r.omittedRows)lines.push('Additional files omitted from this report: '+r.omittedRows+'.')
+           return lines.join('\n')+'\n'
+          }
+          
+          return {createReviewWalkthrough,renderReviewWalkthrough}
+          })()
+          const walkthroughV4=createReviewWalkthrough()
+          const {prepareReviewSuggestions}=(()=>{
+          const babel=typed
+          // Prepare narrow, review-only suggestions for known security settings.
+          // Source is never executed, and only a fixed boolean replacement is emitted.
+          const PATH=/^[A-Za-z0-9_. /-]{1,240}$/
+          const validPath=p=>typeof p==='string'&&PATH.test(p)&&!p.startsWith('/')&&p.split('/').every(x=>x&&x!=='.'&&x!=='..')
+          const settings=Object.freeze({
+           TLS_DISABLED:{key:'rejectUnauthorized',before:'false',after:'true',note:'Restore certificate verification. Confirm the expected trusted CA before applying.'},
+           JWT_EXPIRY_DISABLED:{key:'ignoreExpiration',before:'true',after:'false',note:'Require JWT expiry verification. Confirm the expected token lifecycle before applying.'}
+          })
+          function parseModule(source,ext){
+           const typed=/^(?:[mc]?ts|tsx)$/.test(ext),jsx=['jsx','tsx'].includes(ext)
+           return typed||jsx?babel(source,{sourceType:'unambiguous',plugins:['estree',...(typed?['typescript']:[]),...(jsx?['jsx']:[])],attachComment:false,errorRecovery:false}).program:parse(source,{ecmaVersion:'latest',sourceType:ext==='cjs'?'commonjs':'module',locations:true})
+          }
+          function property(obj,name){
+           if(obj?.type!=='ObjectExpression')return null
+           const seen=new Set();let target=null
+           for(const p of obj.properties){
+            if(p.type!=='Property'||p.computed||p.kind!=='init'||p.method||p.shorthand)return null
+            const k=p.key?.type==='Identifier'?p.key.name:p.key?.type==='Literal'?p.key.value:null
+            if(typeof k!=='string'||seen.has(k))return null;seen.add(k)
+            if(k===name)target=p
+           }
+           return target
+          }
+          function prepareReviewSuggestions(path,source,ext,file){
+           if(!validPath(path)||typeof source!=='string'||source.length>65536||new TextEncoder().encode(source).byteLength>65536||!/^(?:[mc]?[jt]s|[jt]sx)$/.test(ext))return []
+           const verified=changedLines(file);if(!verified)return []
+           const reviewed=reviewSource(source,ext)
+           if(!reviewed.complete)return []
+           const selected=new Map(reviewed.findings.filter(f=>Object.hasOwn(settings,f.id)).map(f=>[f.line+':'+f.column,f.id]))
+           if(!selected.size)return []
+           let tree;try{tree=parseModule(source,ext)}catch{return []}
+           const result=[],lines=source.split('\n'),seen=new Set();let nodes=0,partial=false
+           function traverse(node,depth){
+            if(!node||typeof node.type!=='string'||partial)return
+            if(++nodes>16000||depth>96){partial=true;return}
+            const id=selected.get(node.loc?.start?.line+':'+((node.loc?.start?.column??-1)+1))
+            if(id&&['CallExpression','NewExpression'].includes(node.type)){
+             const cfg=settings[id],args=id==='JWT_EXPIRY_DISABLED'?[node.arguments?.[2]]:node.arguments||[]
+             for(const arg of args){const p=property(arg,cfg.key),line=p?.loc?.start?.line
+              if(!p||p.loc.end?.line!==line||!verified.has(line)||p.value?.type!=='Literal'||String(p.value.value)!==cfg.before||!Number.isSafeInteger(line)||line<1)continue
+              // Entire line must be a standalone literal boolean property, never a
+              // source snippet, comment, expression, secret or arbitrary replacement.
+              const match=/^([ \t]{0,80})(rejectUnauthorized|ignoreExpiration):[ \t]*(true|false)(,?)[ \t]*\r?$/.exec(lines[line-1]||'')
+              if(!match||match[2]!==cfg.key||match[3]!==cfg.before)continue
+              const key=id+':'+line;if(seen.has(key))continue;seen.add(key)
+              if(result.length>=10){partial=true;return}
+              result.push({id,path,line,indent:match[1],comma:match[4]===','})
+             }
+            }
+            for(const [k,v] of Object.entries(node)){if(['loc','start','end','extra','tokens','comments'].includes(k))continue;if(Array.isArray(v)){for(const child of v)traverse(child,depth+1)}else if(v&&typeof v==='object')traverse(v,depth+1)}
+           }
+           traverse(tree,0)
+           return partial?[]:result
+          }
+          function validatedSuggestion(s){
+           if(!s||!Object.hasOwn(settings,s.id)||!validPath(s.path)||!Number.isSafeInteger(s.line)||s.line<1||s.line>1000000||typeof s.indent!=='string'||!/^[ \t]{0,80}$/.test(s.indent)||typeof s.comma!=='boolean')return null
+           const cfg=settings[s.id],suffix=s.comma?',':''
+           return {id:s.id,path:s.path,line:s.line,original:s.indent+cfg.key+': '+cfg.before+suffix,replacement:s.indent+cfg.key+': '+cfg.after+suffix,note:cfg.note}
+          }
+          // Revalidate the exact added line against a fresh complete GitHub patch.
+          function matchReviewSuggestion(s,file){
+           const v=validatedSuggestion(s),confirmed=changedLines(file);if(!v||file?.filename!==v.path||!confirmed?.has(v.line))return false
+           let line=0
+           for(const row of file.patch.split('\n')){
+            if(row.startsWith('@@')){const m=/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);if(!m)return false;line=Number(m[1]);continue}
+            if(row.startsWith('-')||row==='\\ No newline at end of file')continue
+            if(row.startsWith('+')||row.startsWith(' ')){if(line===v.line&&row[0]==='+'){
+              const cfg=settings[v.id],match=/^([ \t]{0,80})(rejectUnauthorized|ignoreExpiration):[ \t]*(true|false)(,?)[ \t]*\r?$/.exec(row.slice(1))
+              return !!match&&match[1]===s.indent&&match[2]===cfg.key&&match[3]===cfg.before&&(match[4]===',')===s.comma
+             }line++}
+           }
+           return false
+          }
+          
+          return {prepareReviewSuggestions}
+          })()
+          const suggestionsV5=[]
+          let annotationLinesV3=0
+          const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH))
+          const repo=process.env.GITHUB_REPOSITORY
+          const path='/repos/'+repo
+          const ok=x=>{if(!x)throw Error('incomplete')}
+          const oid=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x)
+          async function get(p){
+           const res=await fetch('https://api.github.com'+path+p,{headers:{authorization:'Bearer '+process.env.GH_TOKEN,accept:'application/vnd.github+json'},redirect:'error',signal:AbortSignal.timeout(12000)})
+           ok(res.ok)
+           return res.json()
+          }
+          async function scan(){
+           const pr=event.pull_request,n=pr.number,head=pr.head.sha,base=pr.base.sha
+           ok(oid(head)&&oid(base)&&Number.isSafeInteger(n)&&pr.base.repo.id===event.repository.id)
+           const live=async()=>{
+           const v=await get('/pulls/'+n)
+           ok(v.number===n&&v.head.sha===head&&v.base.sha===base&&v.state==='open')
+           return v
+           }
+           const total=(await live()).changed_files
+           ok(Number.isSafeInteger(total)&&total>0&&total<=300)
+           const files=[]
+           for(let page=1;page<=Math.ceil(total/100);page++)files.push(...await get('/pulls/'+n+'/files?per_page=100&page='+page))
+           ok(files.length===total&&new Set(files.map(f=>f.filename)).size===total)
+           let diff=null
+           if(manifest(files))try{diff=await get('/dependency-graph/compare/'+base+'...'+head+'?per_page=100')}catch{}
+           const initial=inspect(files,total,diff,300)
+           const {changes,infrastructure}=reviewScope(files)
+           let state
+           do{state=await sourceBatch(files,{repo,generation:head},process.env.GH_TOKEN,async()=>true,state)}while(state?.more)
+           const verdict=applyJavascriptReview(initial,state)
+           const status=verdict.verdict==='failure'?'failure':verdict.verdict!=='success'||pr.head.repo?.id!==event.repository.id||changes.partial||changes.kinds.length||infrastructure?'action_required':'success'
+           await live()
+           const report={number:n,head,base,checked:state?.checked||0,flagged:state?.flagged||0,incomplete:(state?.total||0)-(state?.checked||0),status}
+           appendFileSync(process.env.GITHUB_OUTPUT,'report='+JSON.stringify(report)+'\n')
+           appendFileSync(process.env.GITHUB_OUTPUT,'suggestions='+JSON.stringify({number:n,head,base,suggestions:pr.head.repo?.id===event.repository.id?suggestionsV5:[]})+'\n')
+           appendFileSync(process.env.GITHUB_STEP_SUMMARY,renderReviewSummary(reviewV2.result(),state?.total||0))
+           const crossResultV3=crossV3.result()
+           appendFileSync(process.env.GITHUB_STEP_SUMMARY,renderCrossFileSummary(crossResultV3))
+           process.stdout.write(renderReviewAnnotations(reviewV2.result(),crossResultV3,patchesV3))
+           appendFileSync(process.env.GITHUB_STEP_SUMMARY,renderReviewWalkthrough(walkthroughV4.result(reviewV2.result(),crossResultV3,patchesV3),state?.total||0))
+           appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## SecLynx review\n'+verdict.summary+'\n\n'+(pr.head.repo?.id!==event.repository.id?'Review fork changes manually. ':'')+(changes.partial?'Incomplete patch coverage. ':'')+(changes.kinds.length?'Review '+changes.kinds.join(', ')+'. ':'')+(infrastructure?'Review infrastructure changes.':'')+'\n')
+          }
+          scan().catch(()=>{console.error('Review incomplete. Verify the current revision and coverage before merging.');process.exitCode=1})
+          NODE
+  inline-review:
+    if: vars.SECLYNX_INLINE_REVIEW == 'true' && needs.review.result == 'success' && github.event_name == 'pull_request' && github.repository == 'seclynx-app/merge-protection-qa' && github.event.pull_request.head.ref == 'qa/v5-inline-fixture-20261231' && github.event.pull_request.base.ref == 'qa/v5-review-base-20261231' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.draft == false
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post verified advisory suggestions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUGGESTIONS: ${{ needs.review.outputs.suggestions }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import {createHash} from 'node:crypto'
+          // Runs only in a customer-controlled isolated review process. No source
+          // content, file paths, or findings are sent to SecLynx's hosted service.
+          
+          // GitHub can truncate or omit PR patches. Require complete hunk counts and
+          // provider additions/deletions before describing a location as changed.
+          function changedLines(file){
+           const patch=file?.patch
+           if(typeof patch!=='string'||patch.length>65536||!Number.isSafeInteger(file.additions)||file.additions<0||!Number.isSafeInteger(file.deletions)||file.deletions<0)return null
+           const lines=patch.split('\n')
+           if(lines.at(-1)==='')lines.pop()
+           let oldLeft=0,newLeft=0,newLine=0,prevEnd=0,added=0,removed=0,haveHunk=false
+           const result=new Set()
+           for(const row of lines){
+            if(row.startsWith('@@')){
+             if(oldLeft||newLeft)return null
+             const match=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/.exec(row)
+             if(!match)return null
+             const nums=[Number(match[1]),Number(match[2]??1),Number(match[3]),Number(match[4]??1)]
+             if(nums.some(x=>!Number.isSafeInteger(x)||x<0||x>1000000)||nums[2]<prevEnd)return null
+             ;[,oldLeft,newLine,newLeft]=nums
+             prevEnd=newLine+newLeft
+             haveHunk=true
+            }else if(row==='\\ No newline at end of file'){
+             if(!haveHunk)return null
+            }else{
+             if(!haveHunk)return null
+             if(row.startsWith('+')){if(newLeft--<=0)return null;result.add(newLine++);added++}
+             else if(row.startsWith('-')){if(oldLeft--<=0)return null;removed++}
+             else if(row.startsWith(' ')){if(oldLeft--<=0||newLeft--<=0)return null;newLine++}
+             else return null
+            }
+           }
+           return haveHunk&&!oldLeft&&!newLeft&&added===file.additions&&removed===file.deletions?result:null
+          }
+          
+          const PATH=/^[A-Za-z0-9_. /-]{1,240}$/
+          const validPath=p=>typeof p==='string'&&PATH.test(p)&&!p.startsWith('/')&&p.split('/').every(x=>x&&x!=='.'&&x!=='..')
+          const settings=Object.freeze({
+           TLS_DISABLED:{key:'rejectUnauthorized',before:'false',after:'true',note:'Restore certificate verification. Confirm the expected trusted CA before applying.'},
+           JWT_EXPIRY_DISABLED:{key:'ignoreExpiration',before:'true',after:'false',note:'Require JWT expiry verification. Confirm the expected token lifecycle before applying.'}
+          })
+          
+          function validatedSuggestion(s){
+           if(!s||!Object.hasOwn(settings,s.id)||!validPath(s.path)||!Number.isSafeInteger(s.line)||s.line<1||s.line>1000000||typeof s.indent!=='string'||!/^[ \t]{0,80}$/.test(s.indent)||typeof s.comma!=='boolean')return null
+           const cfg=settings[s.id],suffix=s.comma?',':''
+           return {id:s.id,path:s.path,line:s.line,original:s.indent+cfg.key+': '+cfg.before+suffix,replacement:s.indent+cfg.key+': '+cfg.after+suffix,note:cfg.note}
+          }
+          // Revalidate the exact added line against a fresh complete GitHub patch.
+          function matchReviewSuggestion(s,file){
+           const v=validatedSuggestion(s),confirmed=changedLines(file);if(!v||file?.filename!==v.path||!confirmed?.has(v.line))return false
+           let line=0
+           for(const row of file.patch.split('\n')){
+            if(row.startsWith('@@')){const m=/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);if(!m)return false;line=Number(m[1]);continue}
+            if(row.startsWith('-')||row==='\\ No newline at end of file')continue
+            if(row.startsWith('+')||row.startsWith(' ')){if(line===v.line&&row[0]==='+'){
+              const cfg=settings[v.id],match=/^([ \t]{0,80})(rejectUnauthorized|ignoreExpiration):[ \t]*(true|false)(,?)[ \t]*\r?$/.exec(row.slice(1))
+              return !!match&&match[1]===s.indent&&match[2]===cfg.key&&match[3]===cfg.before&&(match[4]===',')===s.comma
+             }line++}
+           }
+           return false
+          }
+          
+          // Trusted, opt-in customer workflow job. No repository checkout or execution.
+          // Only fixed advisory boolean suggestions, never code writes or approval.
+          const OID=/^[0-9a-f]{40}$/
+          function marker(head,v){return '<!-- seclynx-review-v5:'+createHash('sha256').update([head,v.id,v.path,v.line].join('\0')).digest('hex')+' -->'}
+          function bound(event,payload,live){
+           const pr=event?.pull_request,repo=event?.repository
+           return !!pr&&!!repo&&Number.isSafeInteger(repo.id)&&Number.isSafeInteger(pr.number)&&pr.number>0&&
+            pr.base?.repo?.id===repo.id&&pr.head?.repo?.id===repo.id&&pr.base?.ref==='qa/v5-review-base-20261231'&&
+            live?.number===pr.number&&live.state==='open'&&!live.draft&&live.head?.repo?.id===repo.id&&live.base?.repo?.id===repo.id&&
+            OID.test(pr.head.sha)&&OID.test(pr.base.sha)&&live.head.sha===pr.head.sha&&live.base.sha===pr.base.sha&&
+            payload?.head===pr.head.sha&&payload?.base===pr.base.sha&&payload?.number===pr.number&&Array.isArray(payload.suggestions)&&payload.suggestions.length<=10
+          }
+          async function deliverReviewSuggestions(event,payload,{get,post}){
+           const pr=event?.pull_request,repo=event?.repository
+           if(!pr||!repo||!Number.isSafeInteger(pr.number)||pr.number<1||pr.head?.repo?.id!==repo.id||pr.base?.repo?.id!==repo.id||pr.draft||!Array.isArray(payload?.suggestions)||!payload.suggestions.length||payload.suggestions.length>10)return {status:'skipped',count:0}
+           const route='/pulls/'+pr.number,live=await get(route)
+           if(!bound(event,payload,live)||!Number.isSafeInteger(live.changed_files)||live.changed_files<1||live.changed_files>300)return {status:'stale_or_unavailable',count:0}
+           const files=[]
+           for(let page=1;page<=Math.ceil(live.changed_files/100);page++){const rows=await get(route+'/files?per_page=100&page='+page);if(!Array.isArray(rows)||rows.length>100)return {status:'unavailable',count:0};files.push(...rows)}
+           if(files.length!==live.changed_files||new Set(files.map(f=>f?.filename)).size!==files.length)return {status:'unavailable',count:0}
+           const byPath=new Map(files.map(f=>[f.filename,f])),existing=new Set()
+           let complete=false
+           for(let page=1;page<=3;page++){
+            const rows=await get(route+'/comments?per_page=100&page='+page)
+            if(!Array.isArray(rows)||rows.length>100)return {status:'unavailable',count:0}
+            for(const c of rows)if(c?.user?.login==='github-actions[bot]'&&c.user.type==='Bot'&&typeof c.body==='string'&&c.body.length<=4096&&c.commit_id===payload.head){const m=/<!-- seclynx-review-v5:[0-9a-f]{64} -->/.exec(c.body);if(m)existing.add(m[0])}
+            if(rows.length<100){complete=true;break}
+           }
+           if(!complete)return {status:'comments_limit',count:0}
+           const comments=[]
+           for(const s of payload.suggestions){
+            const v=validatedSuggestion(s);if(!v||!matchReviewSuggestion(s,byPath.get(v.path)))continue
+            const id=marker(payload.head,v);if(existing.has(id))continue;existing.add(id)
+            comments.push({path:v.path,line:v.line,side:'RIGHT',body:'SecLynx security-review candidate. '+v.note+' Review the proposed change and test before committing.\n\n```suggestion\n'+v.replacement+'\n```\n\n'+id})
+           }
+           if(!comments.length)return {status:'nothing_to_post',count:0}
+           if(!bound(event,payload,await get(route)))return {status:'stale_or_unavailable',count:0}
+           // A single non-approving COMMENT review, bound to the reviewed head. No
+           // retries on ambiguous post results; subsequent runs deduplicate own markers.
+           const r=await post(route+'/reviews',{commit_id:payload.head,event:'COMMENT',body:'SecLynx checked the exact PR revision and prepared narrowly scoped advisory security suggestions. Review and test before applying.',comments})
+           if(!Number.isSafeInteger(r?.id))return {status:'unconfirmed',count:0}
+           return {status:'posted',count:comments.length}
+          }
+          
+          const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))
+          const repo=process.env.GITHUB_REPOSITORY
+          if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)||!process.env.GH_TOKEN)throw Error('invalid_repository')
+          const route='https://api.github.com/repos/'+repo
+          const req=async (path,method='GET',body)=>{const r=await fetch(route+path,{method,redirect:'error',headers:{authorization:'Bearer '+process.env.GH_TOKEN,accept:'application/vnd.github+json','content-type':'application/json','X-GitHub-Api-Version':'2022-11-28'},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error('review_request_failed');return r.json()}
+          const result=await deliverReviewSuggestions(event,JSON.parse(process.env.SUGGESTIONS||'{}'),{get:p=>req(p),post:(p,b)=>req(p,'POST',b)})
+          console.log('SecLynx suggestions: '+result.status+' ('+result.count+')')
+          NODE
