@@ -2,6 +2,6 @@
 import https from "node:https";
 function syntheticOnly() {
   https.request({
-    rejectUnauthorized: false,
+    rejectUnauthorized: true,
   });
 }
